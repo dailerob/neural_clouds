@@ -1,0 +1,10 @@
+{
+ "inputs": 14,
+ "sun_march": "thin",
+ "sun_march_n": 48,
+ "sun_march_m": 1536,
+ "single_scatter": "march",
+ "sun_gate": "diffuse",
+ "gate_gap_m": 60.0,
+ "gate_k": 0.13270924985408783
+}

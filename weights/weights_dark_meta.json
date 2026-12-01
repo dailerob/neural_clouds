@@ -1,0 +1,13 @@
+{
+ "inputs": 14,
+ "sun_march": "thin",
+ "sun_march_n": 48,
+ "sun_march_m": 1536,
+ "single_scatter": "march",
+ "loss_dark_c": 0.3,
+ "loss_dark_ref": "net",
+ "loss_dark_channels": "0",
+ "sun_gate": "diffuse",
+ "gate_gap_m": 60.0,
+ "gate_k": 0.053410980850458145
+}

@@ -1,0 +1,1632 @@
+<meta charset="utf-8">
+<title>Neural Cloud Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: full-bleed WebGL canvas (the sky is the page). Shape editor floats left, view controls float right. */
+:root {
+  --ink: #e8edf4;          /* primary text */
+  --ink-2: #a9b5c6;        /* secondary text */
+  --ink-3: #74829a;        /* labels */
+  --panel: rgba(16, 22, 32, 0.78);
+  --line: rgba(170, 190, 220, 0.16);
+  --field: rgba(120, 145, 185, 0.14);
+  --accent: #ffcf5a;       /* sun gold, same as the probe figure */
+  --accent-ink: #1b1608;
+  --warn: #ffb59a;
+  --bg: #0b0f14;
+  --f-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-ui); overflow: hidden; }
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#gl.dragging { cursor: grabbing; }
+
+.panel {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  width: 300px; max-height: calc(100% - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  background: var(--panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line); border-radius: 10px;
+  display: flex; flex-direction: column; gap: 14px; padding: 14px 14px 12px;
+  font-size: 13px;
+}
+.panel.left { right: auto; left: calc(12px + env(safe-area-inset-left, 0px)); width: 290px; }
+.panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.panel h1 { font-size: 16px; font-weight: 600; margin: 0; letter-spacing: 0.01em; text-wrap: balance; }
+.panel .sub { color: var(--ink-2); font-family: var(--f-mono); font-size: 11px; margin-top: 2px; }
+.collapse { background: none; border: 1px solid var(--line); color: var(--ink-2); border-radius: 6px; font: 12px var(--f-ui); padding: 3px 8px; cursor: pointer; }
+.panel.min > :not(header) { display: none; }
+
+.group { display: flex; flex-direction: column; gap: 8px; }
+.label { color: var(--ink-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.09em; font-weight: 500; }
+
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.seg button, .presets button, .btn {
+  background: var(--field); color: var(--ink); border: 1px solid transparent; border-radius: 6px;
+  font: 12.5px var(--f-ui); padding: 6px 8px; cursor: pointer; text-align: left;
+}
+.btn { text-align: center; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.seg button:hover, .presets button:hover, .btn:hover { border-color: var(--line); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.presets button { text-align: center; padding: 6px 2px; }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.btns3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+.seg.three { grid-template-columns: 1fr 1fr 1fr; }
+.seg.three button { text-align: center; }
+#volSel { width: 100%; margin-top: 6px; }
+#frameRow { grid-template-columns: 82px 1fr auto 40px; }
+#frameRow[hidden], #densRow[hidden] { display: none; }
+#frameRow .btn { padding: 3px 10px; }
+.seg button kbd { margin-left: 4px; }
+.seg button[aria-pressed="true"] kbd { color: var(--accent-ink); border-color: rgba(27, 22, 8, 0.35); }
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+details > summary { cursor: pointer; color: var(--ink-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.09em; font-weight: 500; list-style-position: inside; }
+details[open] > summary { margin-bottom: 8px; }
+.lobebar { display: grid; grid-template-columns: 1fr auto auto; gap: 4px; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+select { width: 100%; background: var(--field); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: 12.5px var(--f-ui); }
+select option { background: #182030; }
+textarea { width: 100%; box-sizing: border-box; background: var(--field); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: 11px var(--f-mono); resize: vertical; }
+
+.row { display: grid; grid-template-columns: 82px 1fr 52px; align-items: center; gap: 8px; }
+.row label { color: var(--ink-2); }
+.row output { font-family: var(--f-mono); font-size: 11.5px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.check { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12.5px; }
+.check input { accent-color: var(--accent); }
+
+.legend { display: flex; flex-direction: column; gap: 4px; }
+.legend .bar { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #30123b, #4662d7, #36aaf9, #1ae4b6, #72fe5e, #c8ef34, #faba39, #f66b19, #ca2a04, #7a0403); }
+.legend .ends { display: flex; justify-content: space-between; font-family: var(--f-mono); font-size: 11px; color: var(--ink-2); }
+.note { color: var(--ink-2); font-size: 12px; line-height: 1.45; margin: 0; }
+.note.warn { color: var(--warn); }
+
+.stats { font-family: var(--f-mono); font-size: 11px; color: var(--ink-2); display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; font-variant-numeric: tabular-nums; }
+.hint { color: var(--ink-3); font-size: 11.5px; line-height: 1.5; }
+kbd { font-family: var(--f-mono); font-size: 10.5px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--ink-2); }
+
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.overlay p { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-family: var(--f-mono); font-size: 12px; color: var(--ink-2); max-width: 80%; }
+
+@media (max-width: 760px) {
+  .panel { top: auto; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); right: calc(10px + env(safe-area-inset-right, 0px)); width: auto; max-height: 46%; }
+  .panel.left { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; width: auto; right: calc(10px + env(safe-area-inset-right, 0px)); max-height: 40%; }
+  .hint { display: none; }
+}
+</style>
+
+<canvas id="gl" aria-label="Interactive neural cloud render. Drag to orbit, scroll to zoom."></canvas>
+<div class="overlay" id="overlay"><p id="overlayText">Loading the network…</p></div>
+
+<!-- ============================ shape editor ============================ -->
+<aside class="panel left" id="editor">
+  <header>
+    <div>
+      <h1>Sculpt</h1>
+      <div class="sub">Sample(p) + brush, baked on the GPU</div>
+    </div>
+    <button class="collapse" id="edCollapse" aria-expanded="true">Hide</button>
+  </header>
+
+  <div class="group">
+    <span class="label">Tool</span>
+    <div class="seg" role="group" aria-label="Tool" id="tools">
+      <button id="t-sculpt" data-tool="sculpt" aria-pressed="true">Brush <kbd>B</kbd></button>
+      <button id="t-orbit" data-tool="orbit" aria-pressed="false">Orbit <kbd>V</kbd></button>
+    </div>
+    <p class="note" id="toolNote"></p>
+  </div>
+
+  <div class="group">
+    <span class="label">Brush</span>
+    <div class="seg" role="group" aria-label="Brush mode" id="brushMode">
+      <button id="bm-add" data-sign="1" aria-pressed="true">Add <kbd>X</kbd></button>
+      <button id="bm-sub" data-sign="-1" aria-pressed="false">Subtract</button>
+    </div>
+    <div id="brushRows"></div>
+    <div class="btns3">
+      <button class="btn" id="undo">Undo</button>
+      <button class="btn" id="redo">Redo</button>
+      <button class="btn" id="clearSculpt">Clear</button>
+    </div>
+    <p class="note" id="strokeNote">No strokes yet.</p>
+  </div>
+
+  <div class="group">
+    <span class="label">Start from</span>
+    <div class="seg three" role="group" aria-label="Shape preset" id="shapePresets"></div>
+    <select id="volSel" aria-label="Load an OpenVDB cloud" hidden><option value="">Or load a converted OpenVDB cloud…</option></select>
+    <div class="row" id="densRow" hidden>
+      <label for="densSl">Density</label>
+      <input type="range" id="densSl" min="-2" max="4" step="0.05" value="0" aria-describedby="densNote" />
+      <output id="densVal">×1.00</output>
+    </div>
+    <p class="note" id="densNote" hidden>Scales the loaded cloud's density before the bake (capped at 1, the densest the network trained on). Storm cells are shrunk ~16× to fit the box, so they come out far thinner than real ones.</p>
+    <div class="row" id="frameRow" hidden>
+      <label for="frameSl">Frame</label>
+      <input type="range" id="frameSl" min="0" max="0" step="1" value="0" />
+      <button id="framePlay" class="btn" type="button" aria-pressed="false">Play</button>
+      <output id="frameVal"></output>
+    </div>
+    <p class="note" id="trainNote"></p>
+  </div>
+
+  <div class="group"><span class="label">Erosion (detail)</span><div id="erosionRows"></div></div>
+
+  <details>
+    <summary>Body and base</summary>
+    <div class="group">
+      <div id="bodyRows"></div>
+      <label class="check"><input type="checkbox" id="flatBase" checked> Cut a flat base</label>
+    </div>
+  </details>
+
+  <details>
+    <summary>Anvil</summary>
+    <div class="group"><div id="anvilRows"></div></div>
+  </details>
+
+  <details>
+    <summary>Base lobes</summary>
+    <div class="group">
+      <div class="lobebar">
+        <select id="lobeSel" aria-label="Selected lobe"></select>
+        <button class="btn" id="lobeAdd">Add</button>
+        <button class="btn" id="lobeDel">Delete</button>
+      </div>
+      <div id="lobeRows"></div>
+      <label class="check"><input type="checkbox" id="showOutline" checked> Outline the selected lobe (Orbit tool)</label>
+      <div id="billowRows"></div>
+      <p class="note">Billows ride on their lobe. The billow sliders re-roll every billow.</p>
+    </div>
+  </details>
+
+  <div class="group">
+    <span class="label">Bake</span>
+    <div class="seg" role="group" aria-label="Bake resolution" id="bakeRes">
+      <button id="br-full" data-res="full" aria-pressed="true">Full · 3.1 m</button>
+      <button id="br-half" data-res="half" aria-pressed="false">Half · 6.25 m</button>
+    </div>
+    <p class="note" id="bakeStat">–</p>
+  </div>
+
+  <div class="group">
+    <span class="label">Shape JSON</span>
+    <div class="btns">
+      <button class="btn" id="jsonCopy">Copy shape</button>
+      <button class="btn" id="jsonLoad">Load pasted</button>
+    </div>
+    <textarea id="jsonBox" rows="3" aria-label="Shape JSON" placeholder="Paste a shape here and press Load pasted."></textarea>
+    <p class="note" id="jsonNote">Save it as shape.json, then run <code>python try_new_cloud.py shape.json</code> to path-trace it.</p>
+  </div>
+</aside>
+
+<!-- ============================ view controls ============================ -->
+<aside class="panel" id="panel">
+  <header>
+    <div>
+      <h1>Neural Cloud Viewer</h1>
+      <div class="sub" id="netSub">ShadeSample = 13→16→16→3 net</div>
+    </div>
+    <button class="collapse" id="collapse" aria-expanded="true">Hide</button>
+  </header>
+
+  <div class="group">
+    <span class="label">Method</span>
+    <div class="seg" role="group" aria-label="Rendering method" id="methods">
+      <button id="me-ours" data-method="ours" aria-pressed="true">Ours · 14→16→16→3</button>
+      <button id="me-dark" data-method="dark" aria-pressed="false" hidden>Ours · dark-weighted</button>
+      <button id="me-mrpnn" data-method="mrpnn" aria-pressed="false" hidden>MRPNN (Hu et al. 2023)</button>
+    </div>
+    <label class="check"><input type="checkbox" id="skyOn" checked> Sky and ground light (off: sun only, black background)</label>
+    <p class="note" id="methodNote">Our network, run at every step of a ray march: sun, sky and ground light.</p>
+  </div>
+
+  <div class="group">
+    <span class="label">View</span>
+    <div class="seg" role="group" aria-label="View mode" id="modes">
+      <button id="m-neural" data-mode="0" aria-pressed="true">Neural render</button>
+      <button id="m-solid" data-mode="1" aria-pressed="false">Solid shape</button>
+      <button id="m-sundepth" data-mode="2" aria-pressed="false">Input: cloud to sun</button>
+      <button id="m-input" data-mode="3" aria-pressed="false">Input: pick one</button>
+      <button id="m-scatter" data-mode="4" aria-pressed="false">Output: scattered</button>
+      <button id="m-sky" data-mode="5" aria-pressed="false">Output: sky light</button>
+    </div>
+    <select id="inputSel" aria-label="Which network input to paint" hidden>
+      <option value="0">[0] point mean, 6 m</option>
+      <option value="1">[1] point mean, 12 m</option>
+      <option value="2">[2] point mean, 24 m</option>
+      <option value="3">[3] point mean, 48 m</option>
+      <option value="4">[4] point mean, 96 m</option>
+      <option value="5">[5] point mean, 192 m</option>
+      <option value="6">[6] toward sun, 6 m</option>
+      <option value="7">[7] toward sun, 12 m</option>
+      <option value="8">[8] toward sun, 24 m</option>
+      <option value="9" selected>[9] toward sun, 48 m</option>
+      <option value="10">[10] toward sun, 96 m</option>
+      <option value="11">[11] toward sun, 192 m</option>
+      <option value="12">[12] cos(view, sun)</option>
+      <option value="13" id="optTau">[13] optical depth along the ray to the sun</option>
+    </select>
+    <div class="legend" id="legend" hidden>
+      <div class="bar"></div>
+      <div class="ends"><span id="lgLo">0</span><span id="lgName"></span><span id="lgHi">1</span></div>
+    </div>
+    <p class="note" id="modeNote">Ray march with the trained network answering the in-scattering at every step.</p>
+  </div>
+
+  <div class="group">
+    <span class="label">Sun</span>
+    <div class="row"><label for="sunEl">Elevation</label><input type="range" id="sunEl" min="2" max="75" step="0.5" value="17"><output id="sunElV">17°</output></div>
+    <div class="row"><label for="sunAz">Azimuth</label><input type="range" id="sunAz" min="0" max="360" step="1" value="212"><output id="sunAzV">212°</output></div>
+    <div class="row"><label>vs. view</label><span class="note" style="font-size:11.5px">0° behind you, 180° behind cloud</span><output id="sunRel">–</output></div>
+  </div>
+
+  <div class="group">
+    <span class="label">Camera</span>
+    <div class="presets">
+      <button id="p-hero">Hero</button>
+      <button id="p-front">Front</button>
+      <button id="p-side">Side</button>
+      <button id="p-back">Back</button>
+      <button id="p-below">Below</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <span class="label">Quality</span>
+    <div class="row"><label for="res">Resolution</label><input type="range" id="res" min="0.25" max="1" step="0.05" value="0.5"><output id="resV">50%</output></div>
+    <div class="row"><label for="step">Step</label><input type="range" id="step" min="2" max="12" step="0.5" value="5"><output id="stepV">5 m</output></div>
+    <div class="row"><label for="expo">Exposure</label><input type="range" id="expo" min="0.3" max="3" step="0.05" value="1.1"><output id="expoV">1.10</output></div>
+  </div>
+
+  <div class="stats"><span id="stSamples">–</span><span id="stRes">–</span><span id="stFps">–</span></div>
+  <div class="hint">Drag to orbit · <kbd>Shift</kbd>/right-drag to pan · scroll or pinch to zoom · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Q</kbd><kbd>E</kbd> to fly</div>
+</aside>
+
+<script>
+(async function () {
+  const $ = (id) => document.getElementById(id);
+  const overlay = $("overlay"), overlayText = $("overlayText");
+  const fail = (msg) => { overlay.hidden = false; overlayText.textContent = msg; throw new Error(msg); };
+
+  const canvas = $("gl");
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: false });
+  if (!gl) fail("This viewer needs WebGL2. Try a recent Chrome, Edge, Firefox or Safari.");
+  const floatTargets = !!gl.getExtension("EXT_color_buffer_float");
+  const floatLinear = !!gl.getExtension("OES_texture_float_linear");
+
+  // ------------------------------------------------------------------ data
+  let cfg;
+  try { cfg = await (await fetch("weights.json")).json(); }
+  catch (e) { fail("Could not load the network weights: " + e.message); }
+  const BOXV = [cfg.dims[0] * cfg.voxel, cfg.dims[1] * cfg.voxel, cfg.dims[2] * cfg.voxel];
+  const RES = {       // the box stays fixed in metres; only the voxel size changes
+    full: { dims: cfg.dims, voxel: cfg.voxel, levels: cfg.levels },
+    half: { dims: cfg.dims.map((d) => d / 2), voxel: cfg.voxel * 2, levels: cfg.levels - 1 },
+  };
+
+  // ------------------------------------------------------------------ shader generation
+  const f = (v) => { const s = (+v).toPrecision(8); return /[.e]/.test(s) ? s : s + ".0"; };
+  const v3 = (a) => `vec3(${f(a[0])},${f(a[1])},${f(a[2])})`;
+
+  const NI = cfg.inputs || 13;     // 13 = the article's inputs, 14 adds the optical depth to the sun
+  function netSource(W) {
+    // layout: mean[NI] scale[NI] W0[16xNI] b0[16] W1[16x16] b1[16] W2[3x16] b2[3] clamp[3]
+    let o = 0; const take = (n) => { const a = W.slice(o, o + n); o += n; return a; };
+    const mean = take(NI), scale = take(NI), W0 = take(16 * NI), b0 = take(16), W1 = take(256), b1 = take(16), W2 = take(48), b2 = take(3), cl = take(3);
+    let s = "vec3 net(float d[14]) {\n";
+    for (let i = 0; i < NI; i++) s += `  float x${i} = (d[${i}] - ${f(mean[i])}) * ${f(scale[i])};\n`;
+    for (let j = 0; j < 16; j++) {
+      let e = f(b0[j]); for (let i = 0; i < NI; i++) e += ` + ${f(W0[j * NI + i])}*x${i}`;
+      s += `  float a${j} = act(${e});\n`;
+    }
+    for (let j = 0; j < 16; j++) {
+      let e = f(b1[j]); for (let i = 0; i < 16; i++) e += ` + ${f(W1[j * 16 + i])}*a${i}`;
+      s += `  float h${j} = act(${e});\n`;
+    }
+    const ys = [];
+    for (let k = 0; k < 3; k++) {
+      let e = f(b2[k]); for (let i = 0; i < 16; i++) e += ` + ${f(W2[k * 16 + i])}*h${i}`;
+      s += `  float y${k} = ${e};\n`; ys.push(`min(y${k}*y${k}, ${f(cl[k])})`);
+    }
+    return s + `  return vec3(${ys.join(", ")});\n}\n`;
+  }
+
+  const VS = `#version 300 es
+  void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+  // ---- bake: the article's Sample(p), one z-slice of the 3D texture per draw. Same maths and the
+  // same 32-bit noise hash as cloud.py, so a preset bakes to the volume the network was trained on.
+  const FS_BAKE = `#version 300 es
+  precision highp float; precision highp int; precision highp sampler2D;
+  uniform sampler2D uLobes; uniform int uNLobes;
+  uniform sampler2D uDabs, uSliceIdx, uIdx;     // brush dabs, per-slice (offset, count), dab indices
+  uniform float uReachExtra; uniform bool uFlatBase;
+  uniform float uSlice, uVox; uniform vec3 uOrigin;
+  uniform vec2 uShear;
+  uniform float uAnvilH, uTopH, uSpread, uRadius, uBlend, uBaseSoft, uBaseFade, uFeature, uAmp, uEdge;
+  uniform int uOctaves, uSeed;
+  uniform bool uUseBase; uniform highp sampler3D uBase;   // a loaded volume (OpenVDB) replaces the lobes
+  uniform float uDensMul;                                  // density multiplier for the loaded volume
+  out vec4 o;
+  const vec3 GR[16] = vec3[16](vec3(1,1,0), vec3(-1,1,0), vec3(1,-1,0), vec3(-1,-1,0), vec3(1,0,1), vec3(-1,0,1),
+    vec3(1,0,-1), vec3(-1,0,-1), vec3(0,1,1), vec3(0,-1,1), vec3(0,1,-1), vec3(0,-1,-1), vec3(1,1,0), vec3(-1,1,0),
+    vec3(0,-1,1), vec3(0,-1,-1));
+  int hash3(ivec3 i, int seed){
+    uint h = (uint(i.x) * 73856093u) ^ (uint(i.y) * 19349663u) ^ (uint(i.z) * 83492791u) ^ (uint(seed) * 2654435761u);
+    h = (h ^ (h >> 16)) * 0x45D9F3Bu;
+    h = (h ^ (h >> 16)) * 0x45D9F3Bu;
+    h = h ^ (h >> 16);
+    return int(h & 15u);
+  }
+  float gnoise(vec3 p, int seed){
+    vec3 pf = floor(p); ivec3 i = ivec3(pf); vec3 fr = p - pf;
+    vec3 u = fr * fr * fr * (fr * (fr * 6.0 - 15.0) + 10.0);
+    float n = 0.0;
+    for (int c = 0; c < 8; c++) {
+      ivec3 d = ivec3((c >> 2) & 1, (c >> 1) & 1, c & 1);
+      float wx = d.x == 1 ? u.x : 1.0 - u.x, wy = d.y == 1 ? u.y : 1.0 - u.y, wz = d.z == 1 ? u.z : 1.0 - u.z;
+      n += wx * wy * wz * dot(GR[hash3(i + d, seed)], fr - vec3(d));
+    }
+    return n;
+  }
+  float fbmBillow(vec3 p, int oct, int seed){
+    float s = 0.0, a = 1.0, nrm = 0.0;
+    for (int k = 0; k < 8; k++) {
+      if (k >= oct) break;
+      float n = gnoise(p * exp2(float(k)) + 17.3 * float(k), seed + k);
+      n = 2.0 * abs(n) - 0.45;           // rounded bulges between sharp creases
+      s += a * n; nrm += a; a *= 0.5;
+    }
+    return s / nrm;
+  }
+  float sst(float e0, float e1, float x){ float t = clamp((x - e0) / max(e1 - e0, 1e-3), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+  float smin_(float a, float b, float k){ float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return b + (a - b) * h - k * h * (1.0 - h); }
+  float smax_(float a, float b, float k){ return -smin_(-a, -b, k); }
+  float sampleSDF(vec3 p0){
+    vec3 p = p0;
+    p.x -= uShear.x * p.y; p.z -= uShear.y * p.y;                 // wind shear
+    float k = 1.0 + uSpread / uRadius * sst(uAnvilH, uTopH, p.y);   // anvil
+    p.x /= k; p.z /= k;
+    float d = -1000.0;
+    if (uUseBase) {
+      // the loaded density, turned back into the signed distance whose bake gives it (inverse smoothstep),
+      // so brush dabs weld onto it and carve it exactly like they do the generated clouds
+      float b = min(texelFetch(uBase, ivec3(ivec2(gl_FragCoord.xy), int(uSlice)), 0).r * uDensMul, 1.0);
+      d = b <= 0.0 ? -uEdge : uEdge * (0.5 - sin(asin(1.0 - 2.0 * b) / 3.0));
+    } else if (uNLobes > 0) {
+      vec4 L = texelFetch(uLobes, ivec2(0, 0), 0);
+      d = L.w - length(p - L.xyz);
+      for (int i = 1; i < 2048; i++) {
+        if (i >= uNLobes) break;
+        L = texelFetch(uLobes, ivec2(i, 0), 0);
+        d = smax_(d, L.w - length(p - L.xyz), uBlend);
+      }
+    }
+    // brush dabs, in world space and in stroke order: weld a soft sphere on, or carve one out.
+    // Only dabs whose reach covers this z-slice are listed; reach = r + softness + uReachExtra
+    // (beyond it a dab cannot change the density). Same rule as cloud.dab_reach.
+    vec2 oc = texelFetch(uSliceIdx, ivec2(int(uSlice), 0), 0).xy;
+    int off = int(oc.x), cnt = int(oc.y);
+    for (int j = 0; j < 1048576; j++) {
+      if (j >= cnt) break;
+      int e = off + j;
+      int di = int(texelFetch(uIdx, ivec2(e % 1024, e / 1024), 0).r);
+      vec4 A = texelFetch(uDabs, ivec2((di % 1024) * 2, di / 1024), 0);       // centre, radius
+      vec4 Bd = texelFetch(uDabs, ivec2((di % 1024) * 2 + 1, di / 1024), 0);  // sign, softness
+      float q = length(p0 - A.xyz);
+      if (q > A.w + Bd.y + uReachExtra) continue;
+      d = Bd.x > 0.0 ? smax_(d, A.w - q, Bd.y) : smin_(d, q - A.w, Bd.y);
+    }
+    if (uUseBase) return d;                                         // its own detail: no base cut, no erosion
+    if (uFlatBase) d = smin_(d, p.y, uBaseSoft);                   // flat bottom
+    d += fbmBillow(p / uFeature, uOctaves, uSeed) * uAmp * sst(0.0, uBaseFade, p.y);   // erosion
+    return d;
+  }
+  void main(){
+    vec3 p = uOrigin + vec3(gl_FragCoord.xy, uSlice + 0.5) * uVox;
+    o = vec4(sst(0.0, uEdge, sampleSDF(p)), 0.0, 0.0, 1.0);
+  }`;
+
+  const marchSource = (NW, GK) => `#version 300 es
+  precision highp float; precision highp sampler3D; precision highp int;
+  uniform sampler3D uVol; uniform sampler2D uPrev;
+  uniform vec3 uCamPos, uCamF, uCamR, uCamU, uSun;
+  uniform float uTanHalf, uAspect, uFrame, uBlend, uStep, uExposure, uDirect, uPixAng;
+  uniform vec2 uRes; uniform int uMode, uInput;
+  uniform float V0; uniform int NLEVELS;        // voxel size and mip count of the current bake
+  uniform vec4 uSel;                            // outline (centre, radius): brush cursor or selected lobe; radius 0 = none
+  uniform vec3 uSelCol;
+  uniform bool uSkyOn; uniform int uRaw;      // uRaw 1: linear sun radiance and transmittance (validation)
+  out vec4 o;
+  const vec3 ORIGIN = ${v3(cfg.origin)};
+  const vec3 BOX = ${v3(BOXV)};
+  const float SIGMA = ${f(cfg.sigma)}, SUNOFF = ${f(cfg.sunOffset)};
+  const vec3 SUN_C = ${v3(cfg.sun)}, SKY_C = ${v3(cfg.sky)}, GND_C = ${v3(cfg.ground)};
+  const float R[6] = float[6](${cfg.radii.map(f).join(",")});
+  const float BSPLINE_MIN = ${f(cfg.bsplineMinRadius > 0 ? cfg.bsplineMinRadius : 1e9)};
+  const bool SS_MARCH = ${cfg.singleScatter === "march" ? "true" : "false"};
+  const int SUN_N = ${(cfg.sunMarch && cfg.sunMarch.n) || 48};
+  const float GATE_K = ${f(GK)}, GATE_GAP = ${f(cfg.gate ? cfg.gate.gap : 60)};
+  const float SUN_M = ${f((cfg.sunMarch && cfg.sunMarch.m) || 1536)};
+  const float ALBEDO = ${f(cfg.albedo ?? 0.99)}, G = ${f(cfg.g ?? 0.8)};
+  float hg(float c){ float d = 1.0 + G * G - 2.0 * G * c; return 0.0795774715 * (1.0 - G * G) / (d * sqrt(d)); }
+
+  float act(float x){ float r = max(x, 0.0); return r * r; }
+  ${netSource(NW)}
+
+  float hash(vec2 p, float s){ vec3 q = fract(vec3(p.xyx) * 0.1031 + s * 0.6180339); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  float vol(vec3 p, float lod){
+    vec3 u = (p - ORIGIN) / BOX;
+    if (any(lessThan(u, vec3(0.0))) || any(greaterThan(u, vec3(1.0)))) return 0.0;
+    return textureLod(uVol, u, lod).r;
+  }
+  // Cubic B-spline reconstruction of one mip level from 8 hardware-trilinear taps
+  // (Sigg & Hadwiger, GPU Gems 2 ch. 20). Matches kernels.sample_level_bspline.
+  float bspline(vec3 u, int L){
+    vec3 N = vec3(textureSize(uVol, L));
+    vec3 g = u * N - 0.5, i = floor(g), t = g - i, s = 1.0 - t;
+    vec3 t2 = t * t, t3 = t2 * t;
+    vec3 w0 = s * s * s / 6.0, w1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0;
+    vec3 w2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, w3 = t3 / 6.0;
+    vec3 g0 = w0 + w1, g1 = w2 + w3;
+    vec3 h0 = (i - 0.5 + w1 / g0) / N, h1 = (i + 1.5 + w3 / g1) / N;
+    float l = float(L);
+    float a = textureLod(uVol, vec3(h0.x, h0.y, h0.z), l).r * g0.x + textureLod(uVol, vec3(h1.x, h0.y, h0.z), l).r * g1.x;
+    float b = textureLod(uVol, vec3(h0.x, h1.y, h0.z), l).r * g0.x + textureLod(uVol, vec3(h1.x, h1.y, h0.z), l).r * g1.x;
+    float c = textureLod(uVol, vec3(h0.x, h0.y, h1.z), l).r * g0.x + textureLod(uVol, vec3(h1.x, h0.y, h1.z), l).r * g1.x;
+    float d = textureLod(uVol, vec3(h0.x, h1.y, h1.z), l).r * g0.x + textureLod(uVol, vec3(h1.x, h1.y, h1.z), l).r * g1.x;
+    return (a * g0.y + b * g1.y) * g0.z + (c * g0.y + d * g1.y) * g1.z;
+  }
+  // Mean density within r metres: one mip lookup at lod = log2(r / voxel).
+  // Coarse regions use the B-spline, because trilinear on 100-200 m texels leaves visible creases.
+  float meanAt(vec3 p, float r){
+    float lod = max(log2(r / V0), 0.0);
+    if (r < BSPLINE_MIN) return vol(p, lod);
+    vec3 u = (p - ORIGIN) / BOX;
+    float lmax = float(NLEVELS - 1);
+    if (lod >= lmax) return bspline(u, NLEVELS - 1);
+    int l0 = int(floor(lod));
+    return mix(bspline(u, l0), bspline(u, l0 + 1), lod - float(l0));
+  }
+  // Optical depth along the ray to the sun: SUN_N thin point samples at mip 0 out to SUN_M metres,
+  // quadratically spaced (segment edges L (k/N)^2, one sample per segment midpoint), fixed distances so
+  // the reads are independent. Within 1% of exact transmittance (diagnose_ss.py). It is network input 14
+  // and gives the exact first bounce of sunlight (albedo * phase * exp(-tau)).
+  // .y = external optical depth: only cloud reached after crossing GATE_GAP metres of air (detached
+  // pieces), which gates the multiply scattered sunlight. Matches kernels.sun_tau.
+  vec2 sunTau(vec3 p){
+    float tau = 0.0, ext = 0.0, air = 0.0; bool exited = false;
+    for (int q = 0; q < SUN_N; q++) {
+      float a = float(q) / float(SUN_N), b = float(q + 1) / float(SUN_N);
+      float e0 = SUN_M * a * a, e1 = SUN_M * b * b;
+      float dq = vol(p + uSun * (0.5 * (e0 + e1)), 0.0);
+      tau += (e1 - e0) * dq;
+      if (exited) ext += (e1 - e0) * dq;
+      else if (dq < 0.05) { air += e1 - e0; if (air >= GATE_GAP) exited = true; }
+      else air = 0.0;
+    }
+    return vec2(tau, ext) * SIGMA;
+  }
+  vec2 boxHit(vec3 ro, vec3 rd){
+    vec3 inv = 1.0 / rd; vec3 a = (ORIGIN - ro) * inv, b = (ORIGIN + BOX - ro) * inv;
+    vec3 lo = min(a, b), hi = max(a, b);
+    return vec2(max(max(max(lo.x, lo.y), lo.z), 0.0), min(min(hi.x, hi.y), hi.z));
+  }
+  vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+  vec3 srgb(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+  vec3 tonemap(vec3 c){ return srgb(aces(c * uExposure)); }
+  vec3 sky(vec3 d){
+    vec3 zen = vec3(0.13,0.19,0.32), hor = vec3(0.25,0.30,0.39), gnd = vec3(0.16,0.17,0.20);
+    vec3 c = d.y >= 0.0 ? mix(hor, zen, sqrt(clamp(d.y,0.0,1.0))) : mix(hor, gnd, pow(clamp(-d.y*4.0,0.0,1.0), 0.6));
+    float cs = clamp(dot(d, uSun), 0.0, 1.0);
+    c += SUN_C / 8.0 * (0.5 * pow(cs, 48.0) + 0.08 * pow(cs, 8.0));
+    if (dot(d, uSun) > 0.99994517) c += SUN_C * 4.0;
+    return c;
+  }
+  vec3 debugSky(vec3 d){ return srgb(aces(vec3(0.48,0.58,0.78) + 0.12 * (1.0 - clamp(d.y*4.0+0.3, 0.0, 1.0)))); }
+  vec3 turbo(float x){
+    x = clamp(x, 0.0, 1.0);
+    vec4 kr = vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234), kg = vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333), kb = vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771);
+    vec2 kr2 = vec2(-152.94239396, 59.28637943), kg2 = vec2(4.27729857, 2.82956604), kb2 = vec2(-89.90310912, 27.34824973);
+    vec4 v4 = vec4(1.0, x, x*x, x*x*x); vec2 v2 = v4.zw * v4.z;
+    return clamp(vec3(dot(v4,kr)+dot(v2,kr2), dot(v4,kg)+dot(v2,kg2), dot(v4,kb)+dot(v2,kb2)), 0.0, 1.0);
+  }
+
+  // ---- the article's RaymarchCloud, with ShadeSample = net(descriptor)
+  vec4 march(vec3 ro, vec3 rd, vec2 fc){
+    vec2 bh = boxHit(ro, rd);
+    float T = 1.0; vec3 s = vec3(0.0); float sd = 0.0;
+    if (bh.y > bh.x) {
+      float t = bh.x + uStep * hash(fc, uFrame + 3.0);
+      for (int i = 0; i < 4000; i++) {
+        if (t >= bh.y || T < 0.01) break;
+        vec3 p = ro + rd * t;
+        if (vol(p, 3.0) <= 0.0) { t += 8.0 * V0; continue; }       // coarse mip says empty: jump
+        float dn = vol(p, 0.0);
+        if (dn > 1e-4) {
+          float d[14];
+          for (int k = 0; k < 6; k++) {
+            d[k] = meanAt(p, R[k]);                                // around the point
+            d[6 + k] = meanAt(p + uSun * SUNOFF * R[k], R[k]);     // chained toward the sun
+          }
+          d[12] = dot(rd, uSun);
+          vec2 st2 = sunTau(p);
+          d[13] = st2.x;
+          float dv = 0.0;
+          if (uMode == 2) { for (int k = 0; k < 6; k++) dv += d[6 + k] * R[k] * SIGMA; }
+          else if (uMode == 3) dv = d[uInput];
+          vec3 y = net(d);                                          // sun, sky, ground
+          if (GATE_K > 0.0) y.x /= 1.0 + GATE_K * st2.y;            // occluder gate: light must get through detached cloud
+          if (SS_MARCH) y.x += ALBEDO * hg(d[12]) * exp(-d[13]);   // exact first bounce               // net's sun output is multiple scattering only
+          float st = exp(-dn * SIGMA * uStep);
+          float w = T * (1.0 - st);
+          s += w * y; sd += w * dv; T *= st;
+        }
+        t += uStep;
+      }
+    }
+    if (T < 0.01) T = 0.0;   // terminated early: opaque, so the sun disk can't leak through
+    if (uRaw == 1) return vec4(s.x, T, 0.0, 1.0);
+    vec3 lit = SUN_C * s.x + (uSkyOn ? SKY_C * s.y + GND_C * s.z : vec3(0.0));
+    if (uMode == 0) { vec3 c = lit + (uSkyOn ? T * sky(rd) : vec3(0.0)); return vec4(uDirect > 0.5 ? tonemap(c) : c, 1.0); }
+    float a = 1.0 - T, v, lo, hi;
+    if (uMode == 2) { v = sd / max(a, 1e-6); lo = 0.0; hi = 25.0; }
+    else if (uMode == 3) { v = sd / max(a, 1e-6); lo = uInput == 12 ? -1.0 : 0.0; hi = uInput == 13 ? 25.0 : 1.0; }
+    else if (uMode == 4) { v = dot(lit, vec3(0.2126, 0.7152, 0.0722)) / max(a, 1e-6); lo = 0.0; hi = 1.6; }
+    else { v = s.y / max(a, 1e-6); lo = 0.2; hi = 0.75; }
+    return vec4(mix(debugSky(rd), turbo((v - lo) / (hi - lo)), clamp(a * 1.15, 0.0, 1.0)), 1.0);
+  }
+
+  // ---- clay render of the surface (density 0.5 isosurface)
+  vec4 solid(vec3 ro, vec3 rd){
+    vec2 bh = boxHit(ro, rd);
+    vec3 c = sky(rd);
+    if (bh.y > bh.x) {
+      float t = bh.x, prev = bh.x; bool hit = false;
+      for (int i = 0; i < 3000; i++) {
+        if (t >= bh.y) break;
+        vec3 p = ro + rd * t;
+        if (vol(p, 3.0) <= 0.0) { prev = t; t += 8.0 * V0; continue; }
+        if (vol(p, 0.0) > 0.5) { hit = true; break; }
+        prev = t; t += 2.0;
+      }
+      if (hit) {
+        float a = prev, b = t;
+        for (int k = 0; k < 8; k++) { float m = 0.5 * (a + b); if (vol(ro + rd * m, 0.0) > 0.5) b = m; else a = m; }
+        vec3 p = ro + rd * b; float e = 4.0;
+        vec3 g = vec3(vol(p + vec3(e,0,0), 1.0) - vol(p - vec3(e,0,0), 1.0), vol(p + vec3(0,e,0), 1.0) - vol(p - vec3(0,e,0), 1.0), vol(p + vec3(0,0,e), 1.0) - vol(p - vec3(0,0,e), 1.0));
+        vec3 n = -normalize(g + 1e-6);
+        float sh = 1.0, ts = 6.0;
+        for (int k = 0; k < 96; k++) {
+          vec3 q = p + n * 2.0 + uSun * ts;
+          if (vol(q, 3.0) <= 0.0) { ts += 25.0; } else { if (vol(q, 1.0) > 0.5) { sh = 0.0; break; } ts += max(3.0, ts * 0.04); }
+          if (ts > 1800.0) break;
+        }
+        float ao = clamp(1.35 - 1.2 * meanAt(p + n * 8.0, 48.0), 0.15, 1.0);
+        float lam = max(dot(n, uSun), 0.0), hemi = 0.5 + 0.5 * n.y;
+        vec3 clay = vec3(0.80, 0.78, 0.75);
+        c = clay * (SUN_C * 0.3 * lam * sh + SKY_C * 0.6 * hemi * ao + GND_C * (1.0 - hemi) * ao);
+      }
+    }
+    return vec4(uDirect > 0.5 ? tonemap(c) : c, 1.0);
+  }
+
+  void main(){
+    vec2 fc = gl_FragCoord.xy;
+    vec2 j = vec2(hash(fc, uFrame), hash(fc + 17.0, uFrame + 1.0));
+    vec2 ndc = (fc + j) / uRes * 2.0 - 1.0;
+    vec3 rd = normalize(uCamF + ndc.x * uTanHalf * uAspect * uCamR + ndc.y * uTanHalf * uCamU);
+    vec4 c = uMode == 1 ? solid(uCamPos, rd) : march(uCamPos, rd, fc);
+    if (uSel.w > 0.0) {                       // outline of the selected lobe, about 1.5 px wide
+      vec3 oc = uSel.xyz - uCamPos; float tca = dot(oc, rd);
+      if (tca > 0.0) {
+        float dist = sqrt(max(dot(oc, oc) - tca * tca, 0.0)), wpx = uPixAng * tca;
+        float a = 1.0 - smoothstep(0.5 * wpx, 1.5 * wpx, abs(dist - uSel.w));
+        vec3 col = (uMode >= 2 || uDirect > 0.5) ? uSelCol : uSelCol * vec3(2.2, 1.85, 1.3);
+        c.rgb = mix(c.rgb, col, 0.9 * a);
+      }
+    }
+    vec4 prev = texelFetch(uPrev, ivec2(fc), 0);
+    o = mix(prev, c, uBlend);
+  }`;
+
+  // ---- pick: distance along a ray to the cloud surface (density 0.5), or -1. Drives the brush.
+  const FS_PICK = `#version 300 es
+  precision highp float; precision highp sampler3D;
+  uniform sampler3D uVol; uniform vec3 uRo, uRd; uniform float V0;
+  out vec4 o;
+  const vec3 ORIGIN = ${v3(cfg.origin)};
+  const vec3 BOX = ${v3(BOXV)};
+  float vol(vec3 p, float lod){
+    vec3 u = (p - ORIGIN) / BOX;
+    if (any(lessThan(u, vec3(0.0))) || any(greaterThan(u, vec3(1.0)))) return 0.0;
+    return textureLod(uVol, u, lod).r;
+  }
+  void main(){
+    vec3 inv = 1.0 / uRd; vec3 a = (ORIGIN - uRo) * inv, b = (ORIGIN + BOX - uRo) * inv;
+    vec3 lo = min(a, b), hi = max(a, b);
+    float tn = max(max(max(lo.x, lo.y), lo.z), 0.0), tf = min(min(hi.x, hi.y), hi.z), hit = -1.0;
+    if (tf > tn) {
+      float t = tn, prev = tn;
+      for (int i = 0; i < 8000; i++) {
+        if (t >= tf) break;
+        vec3 p = uRo + uRd * t;
+        if (vol(p, 3.0) <= 0.0) { prev = t; t += 4.0 * V0; continue; }
+        if (vol(p, 0.0) > 0.5) {
+          float x0 = prev, x1 = t;
+          for (int k = 0; k < 12; k++) { float m = 0.5 * (x0 + x1); if (vol(uRo + uRd * m, 0.0) > 0.5) x1 = m; else x0 = m; }
+          hit = x1; break;
+        }
+        prev = t; t += 1.5;
+      }
+    }
+    o = vec4(hit, 0.0, 0.0, 1.0);
+  }`;
+
+  const FS_SHOW = `#version 300 es
+  precision highp float;
+  uniform sampler2D uAcc; uniform vec2 uView; uniform float uExposure; uniform int uTone;
+  out vec4 o;
+  vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+  vec3 srgb(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+  void main(){
+    vec3 c = texture(uAcc, gl_FragCoord.xy / uView).rgb;
+    if (uTone == 1) c = srgb(aces(c * uExposure));
+    o = vec4(c, 1.0);
+  }`;
+
+  function program(vs, fs) {
+    const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail("Shader error: " + gl.getShaderInfoLog(s)); return s; };
+    const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fail("Link error: " + gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+  overlayText.textContent = "Compiling the network into the shader…";
+  await new Promise((r) => setTimeout(r, 30));   // let the message paint (rAF would stall in a background tab)
+  $("netSub").textContent = `ShadeSample = ${NI}→16→16→3 net`;
+  if (NI < 14) $("optTau").textContent = "[13] optical depth to the sun (not a network input here)";
+  const FS_MARCH = marchSource(cfg.weights, cfg.gate ? cfg.gate.k : 0);
+  const PM0 = program(VS, FS_MARCH);
+  let PM = PM0;                                  // the march program of the selected network
+  const PMV = {};                                // variants, compiled on first use
+  const PS = program(VS, FS_SHOW), PB = program(VS, FS_BAKE), PK = program(VS, FS_PICK);
+  gl.bindVertexArray(gl.createVertexArray());
+
+  // ------------------------------------------------------------------ volume texture, baked on the GPU
+  const volTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, volTex);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.CLAMP_TO_EDGE);
+  const lobeTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, lobeTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const bakeFB = gl.createFramebuffer();
+  let volRes = null, curRes = "full";
+  // brush dabs: RGBA32F, 2 texels per dab (x, y, z, r) (sign, softness, 0, 0), 1024 dabs per row;
+  // per-slice (offset, count) into a flat R32F list of dab indices, 1024 per row
+  const mkTex = (unit) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t; };
+  const dabTex = mkTex(3), sliceTex = mkTex(4), idxTex = mkTex(5);
+  // pick target: one float pixel
+  const pickTex = mkTex(6);
+  let canPick = floatTargets;
+  if (canPick) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, null);
+  const pickFB = gl.createFramebuffer();
+  if (canPick) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pickFB); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pickTex, 0);
+    canPick = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  function allocVolume(res) {
+    const [nx, ny, nz] = RES[res].dims;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, volTex);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, nx, ny, nz, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    volRes = res;
+  }
+
+  // ------------------------------------------------------------------ loaded volumes (OpenVDB, via vdb_convert.py)
+  // volumes/index.json lists clouds converted to our grid; each file is the cropped box as a PNG
+  // slice atlas (vol_png.py). A loaded volume replaces the lobes as the base of the bake; brush strokes still apply on top.
+  let baseVol = null, volIndex = [];
+  const baseTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_3D, baseTex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+  function uploadBase() {
+    if (baseVol.uploaded === curRes) return;
+    const [nx, ny, nz] = RES[curRes].dims;
+    let data = baseVol.full;
+    if (curRes === "half") {                       // 2x2x2 mean, like the GPU's mip
+      if (!baseVol.half) {
+        const [fx, fy] = RES.full.dims, h = new Uint8Array(nx * ny * nz);
+        for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+          let sum = 0;
+          for (let c = 0; c < 8; c++) sum += baseVol.full[((2 * z + (c >> 2)) * fy + 2 * y + ((c >> 1) & 1)) * fx + 2 * x + (c & 1)];
+          h[(z * ny + y) * nx + x] = (sum + 4) >> 3;
+        }
+        baseVol.half = h;
+      }
+      data = baseVol.half;
+    }
+    gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_3D, baseTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, nx, ny, nz, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    baseVol.uploaded = curRes;
+  }
+  const gzCache = new Map();                       // name -> gzip bytes (a few MB each), so frames replay quickly
+  const seqKey = (e) => (e.frame != null ? e.group + "|" + e.label : null);
+  const seqFrames = (e) => volIndex.filter((v) => seqKey(v) && seqKey(v) === seqKey(e)).sort((a, b) => a.frame - b.frame);
+  let volBusy = null;
+  const densMuls = new Map();                      // cloud (or sequence) -> log2 density multiplier
+  const densKey = () => baseVol && (seqKey(baseVol.entry) || baseVol.name);
+  const densMul = () => (baseVol ? 2 ** (densMuls.get(densKey()) || 0) : 1);
+  function showDens() {
+    const l = densMuls.get(densKey()) || 0;
+    $("densSl").value = l; $("densVal").textContent = "×" + (2 ** l).toFixed(2);
+  }
+  // vol_png.py: greyscale PNG, z-slices tiled `cols` per row, each cx wide and cy tall -> uint8 [z][y][x]
+  async function decodeAtlas(bytes, e) {
+    const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const cv = new OffscreenCanvas(bmp.width, bmp.height), c2 = cv.getContext("2d", { willReadFrequently: true });
+    c2.drawImage(bmp, 0, 0); bmp.close();
+    const px = c2.getImageData(0, 0, cv.width, cv.height).data, W = cv.width;
+    const [cx, cy, cz] = e.dims, cols = e.cols, out = new Uint8Array(cx * cy * cz);
+    for (let z = 0; z < cz; z++) {
+      const r = Math.floor(z / cols), c = z % cols;
+      for (let y = 0; y < cy; y++) {
+        let i = ((r * cy + y) * W + c * cx) * 4, o = (z * cy + y) * cx;
+        for (let x = 0; x < cx; x++, i += 4) out[o + x] = px[i];
+      }
+    }
+    return out;
+  }
+  async function loadVolume(name, keepStrokes = false) {
+    const e = volIndex.find((v) => v.name === name); if (!e) return;
+    if (!gzCache.has(name)) {
+      $("trainNote").textContent = `Loading ${e.label}${e.frame != null ? " frame " + e.frame : ""}…`;
+      const r = await fetch("volumes/" + e.file);
+      if (!r.ok) throw new Error(`${e.file}: HTTP ${r.status}`);
+      gzCache.set(name, new Uint8Array(await r.arrayBuffer()));
+    }
+    const gz = gzCache.get(name);
+    const crop = e.file.endsWith(".png") ? await decodeAtlas(gz, e)
+      : gz[0] === 0x1f && gz[1] === 0x8b        // gzip bytes, unless the server already undid the gzip
+        ? new Uint8Array(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) : gz;
+    const [fx, fy, fz] = RES.full.dims, [cx, cy, cz] = e.dims, [ox, oy, oz] = e.offset;
+    const full = new Uint8Array(fx * fy * fz);
+    for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++)
+      full.set(crop.subarray((z * cy + y) * cx, (z * cy + y + 1) * cx), ((z + oz) * fy + y + oy) * fx + ox);
+    baseVol = { name, entry: e, full, half: null, uploaded: null };
+    if (!keepStrokes) { shape.strokes = []; undoStack = []; redoStack = []; edited = false; }
+    presetName = "vdb:" + name;
+    for (const b of $("shapePresets").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
+    const fr = seqFrames(e);
+    $("frameRow").hidden = fr.length < 2;
+    $("densRow").hidden = $("densNote").hidden = false; showDens();
+    if (fr.length > 1) {
+      const i = fr.findIndex((v) => v.name === name);
+      $("frameSl").max = fr.length - 1; $("frameSl").value = i;
+      $("frameVal").textContent = `${i + 1} / ${fr.length}`;
+    } else stopPlay();
+    updateStrokeNote(); updateTrainNote(); bake();
+  }
+  function showFrame(i) {                          // load frame i of the current sequence (latest request wins)
+    const fr = baseVol && seqFrames(baseVol.entry); if (!fr || !fr[i]) return Promise.resolve();
+    $("frameVal").textContent = `${i + 1} / ${fr.length}`;
+    const job = (volBusy || Promise.resolve()).then(() => (+$("frameSl").value === i ? loadVolume(fr[i].name, true) : null));
+    volBusy = job.catch(() => {});
+    return job;
+  }
+  let playing = false;
+  function stopPlay() { playing = false; $("framePlay").setAttribute("aria-pressed", "false"); $("framePlay").textContent = "Play"; }
+  async function play() {
+    playing = true; $("framePlay").setAttribute("aria-pressed", "true"); $("framePlay").textContent = "Stop";
+    while (playing && baseVol) {
+      const fr = seqFrames(baseVol.entry); if (fr.length < 2) break;
+      const i = (+$("frameSl").value + 1) % fr.length;
+      $("frameSl").value = i;
+      const t = performance.now();
+      await showFrame(i);
+      await new Promise((r) => setTimeout(r, Math.max(0, 700 - (performance.now() - t))));
+    }
+    stopPlay();
+  }
+
+  // ------------------------------------------------------------------ shape state
+  // Same structure as cloud.shape_to_json: parameters, main lobes [x,y,z,r], billows [parent, vx, vy, vz, frac].
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  let shape = clone(cfg.shapes[0].shape), presetName = cfg.shapes[0].name, edited = false;
+  let undoStack = [], redoStack = [];       // snapshots of shape.strokes (strokes themselves never change)
+  let sel = 0, billowN = 6, billowSeed = 3;
+
+  function billowSphere(m, b) {
+    const r = m[3], rr = r * b[4], off = r - rr * 0.45;
+    return [m[0] + b[1] * off, m[1] + b[2] * off, m[2] + b[3] * off, rr];
+  }
+  function lobeData() {
+    const L = shape.main_lobes.concat(shape.billows.map((b) => billowSphere(shape.main_lobes[b[0]], b)));
+    return { data: L.length ? new Float32Array(L.flat()) : new Float32Array(4), n: L.length };
+  }
+  const allDabs = () => shape.strokes.flat();
+  const reachExtra = () => cfg.edge + 1.6 * shape.erosion_amp + 6.25;   // cloud.dab_reach without r + softness
+  // Re-rolled billows use a small seeded generator here; Python's presets keep their exact numpy billows.
+  function rng(seed) {
+    let a = (seed >>> 0) + 0x9E3779B9;
+    const u = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const n = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u());
+    return { u, n };
+  }
+  function billowsFor(parent, count, R) {
+    const out = [];
+    for (let k = 0; k < count; k++) {
+      let v = [R.n(), R.n(), R.n()]; v[1] = Math.abs(v[1]) * 1.3 + 0.15;
+      const l = Math.hypot(v[0], v[1], v[2]); v = v.map((c) => c / l);
+      out.push([parent, v[0], v[1], v[2], 0.35 + 0.2 * R.u()]);
+    }
+    return out;
+  }
+  function rerollBillows() {
+    const R = rng(billowSeed);
+    shape.billows = shape.main_lobes.flatMap((_, i) => billowsFor(i, billowN, R));
+  }
+
+  // ------------------------------------------------------------------ bake
+  // Upload the dabs and, for every z-slice, the list of dabs whose reach covers it.
+  function uploadDabs() {
+    const dabs = allDabs(), res = RES[curRes], nz = res.dims[2], extra = reachExtra();
+    const rows = Math.max(1, Math.ceil(dabs.length / 1024)), D = new Float32Array(2048 * rows * 4);
+    const lists = Array.from({ length: nz }, () => []);
+    dabs.forEach((d, i) => {
+      const o = ((i >> 10) * 2048 + (i & 1023) * 2) * 4;
+      D.set([d[0], d[1], d[2], d[3], d[4], d[5], 0, 0], o);
+      const reach = d[3] + d[5] + extra;
+      const z0 = Math.max(0, Math.ceil((d[2] - reach - cfg.origin[2]) / res.voxel - 0.5));
+      const z1 = Math.min(nz - 1, Math.floor((d[2] + reach - cfg.origin[2]) / res.voxel - 0.5));
+      for (let z = z0; z <= z1; z++) lists[z].push(i);
+    });
+    const total = lists.reduce((a, l) => a + l.length, 0), irows = Math.max(1, Math.ceil(total / 1024));
+    const I = new Float32Array(1024 * irows), SL = new Float32Array(nz * 2);
+    let off = 0;
+    lists.forEach((l, z) => { SL[2 * z] = off; SL[2 * z + 1] = l.length; I.set(l, off); off += l.length; });
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, dabTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 2048, rows, 0, gl.RGBA, gl.FLOAT, D);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, sliceTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, nz, 1, 0, gl.RG, gl.FLOAT, SL);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, idxTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 1024, irows, 0, gl.RED, gl.FLOAT, I);
+  }
+
+  // Bake the whole volume, or only a world-space box [x0,y0,z0,x1,y1,z1] after brush dabs.
+  let bakeTimer = 0, pendingBox = null;
+  function bake(box) {
+    const t0 = performance.now();
+    const res = RES[curRes];
+    if (volRes !== curRes) { allocVolume(curRes); box = null; }
+    const [nx, ny, nz] = res.dims;
+    const L = lobeData();
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, lobeTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, Math.max(1, L.n), 1, 0, gl.RGBA, gl.FLOAT, L.data);
+    uploadDabs();
+    gl.useProgram(PB.p);
+    const U = PB.u, S = shape;
+    gl.uniform1i(U.uLobes, 2); gl.uniform1i(U.uNLobes, L.n);
+    gl.uniform1i(U.uDabs, 3); gl.uniform1i(U.uSliceIdx, 4); gl.uniform1i(U.uIdx, 5);
+    gl.uniform1f(U.uReachExtra, reachExtra()); gl.uniform1i(U.uFlatBase, S.flat_base === false ? 0 : 1);
+    gl.uniform1f(U.uVox, res.voxel); gl.uniform3fv(U.uOrigin, cfg.origin);
+    gl.uniform2f(U.uShear, S.shear[0], S.shear[1]);
+    gl.uniform1f(U.uAnvilH, S.anvil_height); gl.uniform1f(U.uTopH, S.height); gl.uniform1f(U.uSpread, S.anvil_spread);
+    gl.uniform1f(U.uRadius, S.radius); gl.uniform1f(U.uBlend, S.lobe_blend); gl.uniform1f(U.uBaseSoft, S.base_softness);
+    gl.uniform1f(U.uBaseFade, S.base_fade_height); gl.uniform1f(U.uFeature, S.erosion_feature); gl.uniform1f(U.uAmp, S.erosion_amp);
+    gl.uniform1f(U.uEdge, cfg.edge); gl.uniform1i(U.uOctaves, S.erosion_octaves | 0); gl.uniform1i(U.uSeed, S.seed | 0);
+    gl.uniform1i(U.uUseBase, baseVol ? 1 : 0); gl.uniform1f(U.uDensMul, densMul());
+    if (baseVol) uploadBase();
+    gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_3D, baseTex); gl.uniform1i(U.uBase, 11);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bakeFB); gl.viewport(0, 0, nx, ny);
+    let z0 = 0, z1 = nz - 1;
+    if (box) {
+      const vi = (w, a) => (w - cfg.origin[a]) / res.voxel - 0.5;
+      const x0 = Math.max(0, Math.floor(vi(box[0], 0))), x1 = Math.min(nx - 1, Math.ceil(vi(box[3], 0)));
+      const y0 = Math.max(0, Math.floor(vi(box[1], 1))), y1 = Math.min(ny - 1, Math.ceil(vi(box[4], 1)));
+      z0 = Math.max(0, Math.floor(vi(box[2], 2))); z1 = Math.min(nz - 1, Math.ceil(vi(box[5], 2)));
+      if (x1 < x0 || y1 < y0 || z1 < z0) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); return; }
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    }
+    for (let z = z0; z <= z1; z++) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, volTex, 0, z);
+      gl.uniform1f(U.uSlice, z);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, volTex);
+    gl.generateMipmap(gl.TEXTURE_3D);                     // the mip pyramid = the network's coarsening inputs
+    const px = new Uint8Array(4);                          // wait for the GPU so the timing is real
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bakeFB); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, volTex, 0, 0);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const ms = performance.now() - t0;
+    if (!box) {
+      $("bakeStat").textContent = `Baked ${nx}×${ny}×${nz} voxels (${res.voxel} m) in ${ms.toFixed(0)} ms: ${L.n} spheres, ${allDabs().length} brush dabs.` +
+        (curRes === "full" && ms > 400 ? " Half resolution edits faster." : "");
+    }
+    MRP.densDirty = true;
+    reset();
+  }
+  function requestBake() { clearTimeout(bakeTimer); pendingBox = null; bakeTimer = setTimeout(() => { bakeTimer = 0; bake(null); }, 40); }
+  // Brush dabs re-bake only the box they can affect, at most once per ~frame.
+  function requestBoxBake(box) {
+    pendingBox = pendingBox
+      ? [0, 1, 2].map((a) => Math.min(pendingBox[a], box[a])).concat([3, 4, 5].map((a) => Math.max(pendingBox[a], box[a])))
+      : box.slice();
+    if (!bakeTimer) bakeTimer = setTimeout(() => { bakeTimer = 0; const b = pendingBox; pendingBox = null; if (b) bake(b); }, 16);
+  }
+
+  // Distance along a ray to the cloud surface (density 0.5), or -1.
+  function pick(ro, rd) {
+    if (!canPick) return -1;
+    gl.useProgram(PK.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, volTex); gl.uniform1i(PK.u.uVol, 0);
+    gl.uniform3fv(PK.u.uRo, ro); gl.uniform3fv(PK.u.uRd, rd); gl.uniform1f(PK.u.V0, RES[curRes].voxel);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pickFB); gl.viewport(0, 0, 1, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const out = new Float32Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, out);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return out[0];
+  }
+
+  // diagnostics: per-slice sums of the baked uint8 volume (compared against cloud.py's bake)
+  window.cloudViewer = {
+    sliceSums(zs) {
+      const [nx, ny] = RES[curRes].dims, buf = new Uint8Array(nx * ny * 4), out = {};
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bakeFB);
+      for (const z of zs) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, volTex, 0, z);
+        gl.readPixels(0, 0, nx, ny, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+        let s = 0; for (let i = 0; i < buf.length; i += 4) s += buf[i];
+        out[z] = s;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return out;
+    },
+    loadPreset: (name) => loadPreset(name),
+    loadVolume: (name) => loadVolume(name),
+    addStroke: (dabs) => { undoStack.push(shape.strokes); redoStack = []; shape.strokes = shape.strokes.concat([dabs]); applyHistory(); bake(null); },
+    shape: () => clone(shape),
+    // validation: fixed camera / sun / size, linear sun channel, read back the accumulated frames
+    setMethod: (m) => setMethod(m),
+    async mrpSources() { const X = await ensureMRPNN(), M = await (await fetch("mrpnn.json")).json(); return { vs: VS, main: X.mrpShader(M), tr: X.FS_MTR, dens: X.FS_MDENS }; },
+    setView(v) { Object.assign(cam, v.cam); ui.sunEl.value = v.sun[0]; ui.sunAz.value = v.sun[1]; syncLabels();
+      rawSun = !!v.raw; forceSize = v.size || null; makeTargets(); reset(); },
+    status: () => ({ nAcc, max: maxAcc(), method, mrpReady: MRP.ok, densDirty: MRP.densDirty, fps }),
+    // movie: tone-map the accumulated frame at its own size (rw x rh) into an 8-bit buffer, rows top first
+    capture() {
+      if (!this._cap || this._cap.w !== rw || this._cap.h !== rh) {
+        if (this._cap) { gl.deleteTexture(this._cap.tex); gl.deleteFramebuffer(this._cap.fb); }
+        const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, rw, rh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        this._cap = { w: rw, h: rh, tex, fb };
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this._cap.fb); gl.viewport(0, 0, rw, rh);
+      gl.useProgram(PS.p);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, acc[frame & 1].tex); gl.uniform1i(PS.u.uAcc, 1);
+      gl.uniform2f(PS.u.uView, rw, rh); gl.uniform1f(PS.u.uExposure, +ui.expo.value);
+      gl.uniform1i(PS.u.uTone, floatTargets && mode <= 1 ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const px = new Uint8ClampedArray(rw * rh * 4);
+      gl.readPixels(0, 0, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const out = new Uint8ClampedArray(px.length), row = rw * 4;
+      for (let y = 0; y < rh; y++) out.set(px.subarray((rh - 1 - y) * row, (rh - y) * row), y * row);
+      return new ImageData(out, rw, rh);
+    },
+    readAcc() { const out = new Float32Array(rw * rh * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, acc[frame & 1].fb);
+      gl.readPixels(0, 0, rw, rh, gl.RGBA, gl.FLOAT, out); gl.bindFramebuffer(gl.FRAMEBUFFER, null); return { w: rw, h: rh, data: Array.from(out) }; },
+  };
+
+  // ------------------------------------------------------------------ accumulation targets
+  let acc = [], rw = 0, rh = 0, forceSize = null;
+  function makeTargets() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(1, Math.round(canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    canvas.width = cw; canvas.height = ch;
+    const s = +ui.res.value;
+    rw = Math.max(16, Math.round(cw * s)); rh = Math.max(16, Math.round(ch * s));
+    if (forceSize) [rw, rh] = forceSize;
+    for (const a of acc) { gl.deleteTexture(a.tex); gl.deleteFramebuffer(a.fb); }
+    acc = [0, 1].map(() => {
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      if (floatTargets) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, rw, rh, 0, gl.RGBA, gl.FLOAT, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, rw, rh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const flt = floatTargets && !floatLinear ? gl.NEAREST : gl.LINEAR;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, flt); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flt);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return { tex, fb };
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    reset();
+  }
+
+  // ------------------------------------------------------------------ MRPNN (optional)
+  // The MRPNN method lives in mrpnn.js (GPL-3.0, derived from MRPNN) and needs its weights in mrpnn.json
+  // (mrpnn/export_mrpnn.py). Both are loaded on first use; without them the button stays hidden.
+  let MRPNN = null, MRP = { ok: false, densDirty: true, loading: null };
+  async function ensureMRPNN() {
+    if (MRPNN) return MRPNN;
+    if (!window.createMRPNN) await new Promise((res, rej) => {
+      const sc = document.createElement("script"); sc.src = "mrpnn.js";
+      sc.onload = res; sc.onerror = () => rej(new Error("mrpnn.js is missing"));
+      document.head.appendChild(sc);
+    });
+    MRPNN = window.createMRPNN({ gl, f, v3, cfg, VS, $, floatTargets, volTex, RES, BOXV, rad, cam, ui, reset,
+      st: () => ({ curRes, rawSun, rw, rh, frame, nAcc }) });
+    MRP = MRPNN.MRP;
+    return MRPNN;
+  }
+  async function mrpLoad() { return (await ensureMRPNN()).load(); }
+  const mrpPrepare = (sun) => MRPNN.prepare(sun);
+  const mrpDraw = (B, sun, dst, src) => MRPNN.draw(B, sun, dst, src);
+
+  // ------------------------------------------------------------------ view state + UI
+  const ui = { res: $("res"), step: $("step"), expo: $("expo"), sunEl: $("sunEl"), sunAz: $("sunAz") };
+  const cam = { target: [-60, 300, 0], dist: 1750, elev: 2, az: 0, fov: 42 };
+  let mode = 0, frame = 0, nAcc = 0, method = "ours", rawSun = false;
+  const maxAcc = () => (method === "mrpnn" && mode === 0 ? 1024 : 64);   // MRPNN: one noisy sample per frame
+  function reset() { nAcc = 0; }
+
+  const rad = (d) => d * Math.PI / 180;
+  const dirFrom = (el, az) => [Math.cos(rad(el)) * Math.sin(rad(az)), Math.sin(rad(el)), Math.cos(rad(el)) * Math.cos(rad(az))];
+  const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  function camBasis() {
+    const o = dirFrom(cam.elev, cam.az);
+    const pos = cam.target.map((t, i) => t + cam.dist * o[i]);
+    const F = norm(cam.target.map((t, i) => t - pos[i]));
+    const Rr = norm(cross(F, [0, 1, 0])), U = cross(Rr, F);
+    return { pos, F, R: Rr, U };
+  }
+
+  const NOTES = {
+    0: "Ray march with the trained network answering the in-scattering at every step.",
+    1: "The density-0.5 surface of the baked cloud, clay shaded, to check the shape.",
+    2: "How much cloud sits between each point and the sun: the six sun probes summed into an optical depth.",
+    3: "One raw network input painted onto the cloud.",
+    4: "Network output: the light scattered toward the camera, before compositing.",
+    5: "Network output: how much sky light reaches each point.",
+  };
+  const LEGENDS = { 2: ["0", "optical depth to sun", "25"], 4: ["0", "scattered luminance", "1.6"], 5: ["0.2", "sky light", "0.75"] };
+  function setMode(m) {
+    mode = m;
+    for (const b of $("modes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(+b.dataset.mode === m));
+    $("inputSel").hidden = m !== 3;
+    $("legend").hidden = !(m >= 2);
+    $("modeNote").textContent = NOTES[m];
+    if (m >= 2) {
+      let L = LEGENDS[m];
+      if (m === 3) { const k = +$("inputSel").value; L = k === 12 ? ["-1", "cos(view, sun)", "1"] : k === 13 ? ["0", "optical depth to sun", "25"] : ["0", "mean density", "1"]; }
+      $("lgLo").textContent = L[0]; $("lgName").textContent = L[1]; $("lgHi").textContent = L[2];
+    }
+    reset();
+  }
+  $("modes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && !b.disabled) setMode(+b.dataset.mode); });
+  const METHOD_NOTES = {
+    ours: "Our network, run at every step of a ray march: sun, sky and ground light.",
+    dark: "Same network shape and inputs, trained with each sample's multiply scattered sunlight error weighted by " +
+      "1 / (brightness + 0.3 x mean): darker shadowed sides (closer to the path tracer there), but less accurate on the " +
+      "bright parts of backlit views.",
+    mrpnn: "MRPNN (Hu et al., SIGGRAPH 2023), their weights: one random scattering point per pixel per frame, " +
+      "their 192-sample stencil and network there, plus single scattering. Sky and ground light their way: half the " +
+      "frames are lit by one random sky or ground direction, so it converges over ~100–1000 frames. Port of github.com/What-a-stupid-username/MRPNN (GPL-3.0).",
+  };
+  async function setMethod(m) {
+    if (m === "mrpnn" && !MRP.ok) {
+      $("methodNote").textContent = "Loading and compiling MRPNN: about 1 MB of weights and a large shader (up to ~30 s the first time, cached after)…";
+      try { await mrpLoad(); }
+      catch (e) { MRP.loading = null; $("methodNote").textContent = "MRPNN could not start: " + e.message; return; }
+    }
+    if (cfg.variants && cfg.variants[m] && !PMV[m]) {
+      const V = cfg.variants[m];
+      PMV[m] = program(VS, marchSource(V.weights, V.gate ? V.gate.k : 0));
+    }
+    PM = PMV[m] || PM0;
+    method = m;
+    for (const b of $("methods").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.method === m));
+    for (const b of $("modes").querySelectorAll("button")) b.disabled = m === "mrpnn" && +b.dataset.mode >= 2;
+    if (m === "mrpnn" && mode >= 2) setMode(0);
+    $("methodNote").textContent = METHOD_NOTES[m];
+    reset();
+  }
+  if (cfg.variants && cfg.variants.dark) $("me-dark").hidden = false;
+  // offer MRPNN only when its code (mrpnn.js) and weights (mrpnn.json) are both present
+  Promise.all(["mrpnn.js", "mrpnn.json"].map((u) => fetch(u, { method: "HEAD" }).then((r) => r.ok)))
+    .then((ok) => { if (ok.every(Boolean)) $("me-mrpnn").hidden = false; }).catch(() => {});
+  $("methods").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setMethod(b.dataset.method); });
+  $("skyOn").addEventListener("change", reset);
+  $("inputSel").addEventListener("change", () => setMode(3));
+
+  function syncLabels() {
+    $("sunElV").textContent = (+ui.sunEl.value).toFixed(0) + "°";
+    $("sunAzV").textContent = (+ui.sunAz.value).toFixed(0) + "°";
+    $("resV").textContent = Math.round(ui.res.value * 100) + "%";
+    $("stepV").textContent = (+ui.step.value) + " m";
+    $("expoV").textContent = (+ui.expo.value).toFixed(2);
+  }
+  for (const k of ["sunEl", "sunAz", "step", "expo"]) ui[k].addEventListener("input", () => { syncLabels(); if (k !== "expo") reset(); });
+  ui.res.addEventListener("input", () => { syncLabels(); makeTargets(); });
+
+  const PRESETS = {   // same cameras and suns as the offline renders (render.py)
+    hero:  { cam: { target: [-60, 300, 0], dist: 1750, elev: 2, az: 0, fov: 42 }, sun: [17, 212] },
+    front: { cam: { target: [0, 260, 0], dist: 2700, elev: 4, az: 0, fov: 34 }, sun: [7, 0] },
+    side:  { cam: { target: [0, 260, 0], dist: 2700, elev: 4, az: 0, fov: 34 }, sun: [7, 90] },
+    back:  { cam: { target: [0, 260, 0], dist: 2700, elev: 4, az: 0, fov: 34 }, sun: [7, 180] },
+    below: { cam: { target: [0, 0, 0], dist: 1500, elev: -40, az: 20, fov: 50 }, sun: [17, 212] },   // diagnose_below.py
+  };
+  function preset(name) {
+    const P = PRESETS[name];
+    Object.assign(cam, clone(P.cam));
+    ui.sunEl.value = P.sun[0]; ui.sunAz.value = P.sun[1]; syncLabels(); reset();
+  }
+  for (const n of Object.keys(PRESETS)) $("p-" + n).addEventListener("click", () => preset(n));
+
+  for (const [btn, pan] of [["collapse", "panel"], ["edCollapse", "editor"]]) {
+    $(btn).addEventListener("click", () => {
+      const min = $(pan).classList.toggle("min");
+      $(btn).textContent = min ? "Show" : "Hide"; $(btn).setAttribute("aria-expanded", String(!min));
+    });
+  }
+  if (window.matchMedia("(max-width: 760px)").matches) $("edCollapse").click();   // phones: editor starts folded
+
+  // ------------------------------------------------------------------ shape editor UI
+  const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : (+v).toFixed(step >= 0.1 ? 1 : 2));
+  function sliderRow(host, id, label, min, max, step, get, set, unit = "") {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<label for="${id}">${label}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}"><output id="${id}V"></output>`;
+    $(host).appendChild(row);
+    const inp = row.querySelector("input"), out = row.querySelector("output");
+    const show = () => { out.textContent = fmt(inp.value, step) + unit; };
+    const refresh = () => { inp.value = get(); show(); };
+    inp.addEventListener("input", () => { set(+inp.value); show(); markEdited(); requestBake(); });
+    refreshers.push(refresh);
+    return refresh;
+  }
+  const refreshers = [];
+  const lobe = () => shape.main_lobes[sel];
+  sliderRow("lobeRows", "lx", "X", -800, 800, 5, () => lobe()[0], (v) => { lobe()[0] = v; refreshLobeList(); }, " m");
+  sliderRow("lobeRows", "ly", "Height", -50, 750, 5, () => lobe()[1], (v) => { lobe()[1] = v; refreshLobeList(); }, " m");
+  sliderRow("lobeRows", "lz", "Z", -600, 600, 5, () => lobe()[2], (v) => { lobe()[2] = v; refreshLobeList(); }, " m");
+  sliderRow("lobeRows", "lr", "Radius", 30, 450, 5, () => lobe()[3], (v) => { lobe()[3] = v; refreshLobeList(); }, " m");
+  sliderRow("billowRows", "bn", "Per lobe", 0, 10, 1, () => billowN, (v) => { billowN = v; rerollBillows(); });
+  sliderRow("billowRows", "bs", "Seed", 0, 99, 1, () => billowSeed, (v) => { billowSeed = v; rerollBillows(); });
+  sliderRow("bodyRows", "shx", "Lean X", -0.3, 0.3, 0.01, () => shape.shear[0], (v) => { shape.shear[0] = v; });
+  sliderRow("bodyRows", "shz", "Lean Z", -0.3, 0.3, 0.01, () => shape.shear[1], (v) => { shape.shear[1] = v; });
+  sliderRow("bodyRows", "blend", "Lobe blend", 5, 150, 1, () => shape.lobe_blend, (v) => { shape.lobe_blend = v; }, " m");
+  sliderRow("bodyRows", "bsoft", "Base soft", 1, 60, 1, () => shape.base_softness, (v) => { shape.base_softness = v; }, " m");
+  sliderRow("bodyRows", "bfade", "Base fade", 0, 200, 5, () => shape.base_fade_height, (v) => { shape.base_fade_height = v; }, " m");
+  sliderRow("anvilRows", "aspread", "Spread", 0, 400, 5, () => shape.anvil_spread, (v) => { shape.anvil_spread = v; }, " m");
+  sliderRow("anvilRows", "astart", "Starts at", 100, 760, 10, () => shape.anvil_height, (v) => { shape.anvil_height = v; }, " m");
+  sliderRow("anvilRows", "atop", "Full at", 120, 800, 10, () => shape.height, (v) => { shape.height = v; }, " m");
+  sliderRow("anvilRows", "arad", "Radius", 100, 600, 10, () => shape.radius, (v) => { shape.radius = v; }, " m");
+  sliderRow("erosionRows", "eamp", "Depth", 0, 120, 1, () => shape.erosion_amp, (v) => { shape.erosion_amp = v; }, " m");
+  sliderRow("erosionRows", "efeat", "Feature", 40, 400, 5, () => shape.erosion_feature, (v) => { shape.erosion_feature = v; }, " m");
+  sliderRow("erosionRows", "eoct", "Octaves", 1, 6, 1, () => shape.erosion_octaves, (v) => { shape.erosion_octaves = v; });
+  sliderRow("erosionRows", "eseed", "Seed", 0, 99, 1, () => shape.seed, (v) => { shape.seed = v; });
+  const refreshAll = () => { for (const r of refreshers) r(); refreshLobeList(); };
+
+  function refreshLobeList() {
+    const s = $("lobeSel");
+    s.innerHTML = shape.main_lobes.map((l, i) =>
+      `<option value="${i}">Lobe ${i + 1}: (${Math.round(l[0])}, ${Math.round(l[1])}, ${Math.round(l[2])}) r ${Math.round(l[3])}</option>`).join("");
+    s.value = String(sel);
+    $("lobeDel").disabled = shape.main_lobes.length <= 1;
+  }
+  $("lobeSel").addEventListener("change", () => { sel = +$("lobeSel").value; refreshAll(); reset(); });
+  $("lobeAdd").addEventListener("click", () => {
+    const m = lobe();
+    const nl = [Math.min(800, m[0] + 0.6 * m[3]), Math.min(750, m[1] + 0.3 * m[3]), m[2], Math.max(30, Math.round(0.7 * m[3]))];
+    shape.main_lobes.push(nl);
+    const idx = shape.main_lobes.length - 1;
+    shape.billows.push(...billowsFor(idx, billowN, rng(billowSeed * 7919 + idx)));
+    sel = idx; markEdited(); refreshAll(); requestBake();
+  });
+  $("lobeDel").addEventListener("click", () => {
+    if (shape.main_lobes.length <= 1) return;
+    shape.main_lobes.splice(sel, 1);
+    shape.billows = shape.billows.filter((b) => b[0] !== sel).map((b) => (b[0] > sel ? [b[0] - 1, ...b.slice(1)] : b));
+    sel = Math.max(0, sel - 1); markEdited(); refreshAll(); requestBake();
+  });
+  $("showOutline").addEventListener("change", reset);
+
+  function markEdited() {
+    edited = true;
+    for (const b of $("shapePresets").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
+    updateTrainNote();
+  }
+  function updateTrainNote() {
+    const n = $("trainNote");
+    if (baseVol) {
+      const e = baseVol.entry;
+      n.textContent = `${e.label}${e.frame != null ? ", frame " + e.frame : ""}: ${e.size_m.join(" × ")} m, from ${e.source}` +
+        `${e.crop ? " (one storm cell, cropped)" : ""}${e.credit ? " (" + e.credit + ")" : ""}. ` +
+        "The network never saw it; the shape sliders don't apply, the brush does." + (edited ? " Edited." : "");
+      n.classList.add("warn"); return;
+    }
+    if (edited) { n.textContent = "Edited: the network has never seen this shape."; n.classList.add("warn"); }
+    else {
+      const trained = (cfg.trainedOn || []).includes(presetName);
+      n.textContent = trained ? "The network was trained on this shape." : "The network never saw this shape.";
+      n.classList.toggle("warn", !trained);
+    }
+  }
+  function loadPreset(name) {
+    baseVol = null; $("volSel").value = ""; stopPlay(); $("frameRow").hidden = $("densRow").hidden = $("densNote").hidden = true;
+    const p = cfg.shapes.find((s) => s.name === name);
+    shape = clone(p.shape); presetName = name; edited = false; sel = 0; billowN = 6;
+    billowSeed = 3;
+    shape.strokes = shape.strokes || [];
+    if (shape.flat_base === undefined) shape.flat_base = true;
+    undoStack = []; redoStack = []; $("flatBase").checked = shape.flat_base; updateStrokeNote();
+    for (const b of $("shapePresets").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.shape === name));
+    updateTrainNote(); refreshAll(); bake();
+  }
+  for (const s of cfg.shapes) {
+    const b = document.createElement("button");
+    b.id = "s-" + s.name; b.dataset.shape = s.name; b.textContent = s.label;
+    $("shapePresets").appendChild(b);
+  }
+  $("shapePresets").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) loadPreset(b.dataset.shape); });
+  fetch("volumes/index.json").then((r) => (r.ok ? r.json() : [])).then((list) => {
+    volIndex = list;
+    if (!list.length) return;
+    // one option per cloud, sequences once (their last frame), under a heading per collection
+    const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const groups = new Map();
+    for (const v of list) {
+      const g = v.group || "Other";
+      if (!groups.has(g)) groups.set(g, []);
+      if (seqKey(v)) { const fr = seqFrames(v); if (fr[fr.length - 1] !== v) continue; }
+      groups.get(g).push(v);
+    }
+    const order = ["Storm fields", "Disney cloud", "clouds1", "clouds_hr"];
+    const keys = [...groups.keys()].sort((a, b) => ((order.indexOf(a) + 99) % 99) - ((order.indexOf(b) + 99) % 99) || a.localeCompare(b));
+    $("volSel").insertAdjacentHTML("beforeend", keys.map((g) => `<optgroup label="${esc(g)}">` + groups.get(g).map((v) => {
+      const n = seqKey(v) ? seqFrames(v).length : 0;
+      return `<option value="${esc(v.name)}">${esc(v.label)}${n ? ` (${n} frames)` : ""} · ${v.size_m[0]}×${v.size_m[1]}×${v.size_m[2]} m</option>`;
+    }).join("") + "</optgroup>").join(""));
+    $("volSel").hidden = false;
+  }).catch(() => {});
+  $("volSel").addEventListener("change", () => { stopPlay(); if ($("volSel").value) loadVolume($("volSel").value); });
+  $("frameSl").addEventListener("input", () => { stopPlay(); showFrame(+$("frameSl").value); });
+  $("framePlay").addEventListener("click", () => (playing ? stopPlay() : play()));
+  let densRaf = 0;
+  $("densSl").addEventListener("input", () => {
+    if (!baseVol) return;
+    densMuls.set(densKey(), +$("densSl").value); showDens();
+    cancelAnimationFrame(densRaf); densRaf = requestAnimationFrame(() => bake());   // one re-bake per frame while dragging
+  });
+
+  $("bakeRes").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.dataset.res === curRes) return;
+    curRes = b.dataset.res;
+    for (const x of $("bakeRes").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x.dataset.res === curRes));
+    bake();
+  });
+
+  // ------------------------------------------------------------------ brush + tools
+  let tool = "sculpt";
+  const brush = { sign: 1, r: 70, k: 25 };
+  const TOOL_NOTES = {
+    sculpt: "Left-drag paints. A stroke stays at the depth where it starts, so dragging off the cloud builds out into the air. Right-drag orbits, Shift-drag pans, scroll zooms. Hold Ctrl to invert the brush; [ and ] resize it.",
+    orbit: "Left-drag orbits, right-drag or Shift-drag pans, scroll zooms. Alt-drag moves the selected base lobe.",
+  };
+  function setTool(t) {
+    tool = t;
+    for (const b of $("tools").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.tool === t));
+    $("toolNote").textContent = TOOL_NOTES[t] + (t === "sculpt" && !canPick ? " (This browser can't read float pixels, so strokes paint on a plane through the orbit target.)" : "");
+    canvas.style.cursor = t === "sculpt" ? "crosshair" : "";
+    cursor = null; reset();
+  }
+  function setSign(s) {
+    brush.sign = s;
+    for (const b of $("brushMode").querySelectorAll("button")) b.setAttribute("aria-pressed", String(+b.dataset.sign === s));
+    reset();
+  }
+  $("tools").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setTool(b.dataset.tool); });
+  $("brushMode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setSign(+b.dataset.sign); });
+  function brushRow(id, label, min, max, key) {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<label for="${id}">${label}</label><input type="range" id="${id}" min="${min}" max="${max}" step="1" value="${brush[key]}"><output id="${id}V">${brush[key]} m</output>`;
+    $("brushRows").appendChild(row);
+    const inp = row.querySelector("input"), out = row.querySelector("output");
+    inp.addEventListener("input", () => { brush[key] = +inp.value; out.textContent = inp.value + " m"; if (cursor) cursor[3] = brush.r; reset(); });
+    return (val) => { brush[key] = Math.round(Math.min(max, Math.max(min, val))); inp.value = brush[key]; out.textContent = brush[key] + " m"; if (cursor) cursor[3] = brush.r; reset(); };
+  }
+  const setBrushSize = brushRow("brSize", "Size", 10, 250, "r");
+  brushRow("brSoft", "Softness", 1, 80, "k");
+
+  function updateStrokeNote() {
+    const n = shape.strokes.length, d = allDabs().length;
+    $("strokeNote").textContent = n ? `${n} stroke${n > 1 ? "s" : ""}, ${d} dabs. Ctrl+Z undoes a stroke.` : "No strokes yet.";
+    $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length; $("clearSculpt").disabled = !n;
+  }
+  function applyHistory() { markEdited(); updateStrokeNote(); requestBake(); }
+  function undo() { if (!undoStack.length) return; redoStack.push(shape.strokes); shape.strokes = undoStack.pop(); applyHistory(); }
+  function redo() { if (!redoStack.length) return; undoStack.push(shape.strokes); shape.strokes = redoStack.pop(); applyHistory(); }
+  $("undo").addEventListener("click", undo);
+  $("redo").addEventListener("click", redo);
+  $("clearSculpt").addEventListener("click", () => {
+    if (!shape.strokes.length) return;
+    undoStack.push(shape.strokes); redoStack = []; shape.strokes = []; applyHistory();
+  });
+  $("flatBase").addEventListener("change", () => { shape.flat_base = $("flatBase").checked; markEdited(); requestBake(); });
+
+  // shape JSON in/out (copied to the clipboard or selected as text; no file download)
+  $("jsonCopy").addEventListener("click", async () => {
+    const txt = JSON.stringify(shape);
+    $("jsonBox").value = txt;
+    try { await navigator.clipboard.writeText(txt); $("jsonNote").textContent = "Copied. Save it as shape.json, then run python try_new_cloud.py shape.json"; }
+    catch { $("jsonBox").focus(); $("jsonBox").select(); $("jsonNote").textContent = "Copying was blocked here; the shape is selected in the box, so copy it with Ctrl+C."; }
+  });
+  $("jsonLoad").addEventListener("click", () => {
+    try {
+      const d = JSON.parse($("jsonBox").value);
+      const need = ["shear", "anvil_height", "height", "anvil_spread", "radius", "lobe_blend", "base_softness", "base_fade_height", "erosion_feature", "erosion_octaves", "erosion_amp", "seed", "main_lobes"];
+      const missing = need.filter((k) => !(k in d));
+      if (missing.length) throw new Error("missing " + missing.join(", "));
+      if (!Array.isArray(d.main_lobes) || !d.main_lobes.length) throw new Error("main_lobes is empty");
+      d.billows = (d.billows || []).filter((b) => b[0] >= 0 && b[0] < d.main_lobes.length);
+      d.strokes = (Array.isArray(d.strokes) ? d.strokes : []).map((s) => s.filter((dab) => Array.isArray(dab) && dab.length === 6)).filter((s) => s.length);
+      if (d.flat_base === undefined) d.flat_base = true;
+      shape = d; sel = 0; undoStack = []; redoStack = []; $("flatBase").checked = d.flat_base;
+      markEdited(); refreshAll(); updateStrokeNote(); bake();
+      $("jsonNote").textContent = `Loaded ${d.main_lobes.length} lobes, ${d.billows.length} billows and ${d.strokes.length} brush strokes.`;
+    } catch (err) {
+      $("jsonNote").textContent = "That isn't a shape this editor can read (" + err.message + "). Paste the text from Copy shape.";
+    }
+  });
+
+  // where a lobe shows up after the shear and anvil warps (for the outline and for Alt-drag)
+  function warpK(y) {
+    const S = shape, e0 = S.anvil_height, e1 = S.height;
+    let t = Math.min(1, Math.max(0, (y - e0) / Math.max(e1 - e0, 1e-3))); t = t * t * (3 - 2 * t);
+    return 1 + S.anvil_spread / S.radius * t;
+  }
+  function lobeWorld(l) {
+    const k = warpK(l[1]);
+    return [l[0] * k + shape.shear[0] * l[1], l[1], l[2] * k + shape.shear[1] * l[1], l[3] * k];
+  }
+
+  // ------------------------------------------------------------------ navigation + brush strokes
+  const pointers = new Map(); let pinch = 0, dragMode = "orbit";
+  let stroke = null;      // live stroke: { sign, r, k, zf, B, last, dabs }
+  let cursor = null;      // brush cursor [x, y, z, r] in world space
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  function rayAt(clientX, clientY, B) {
+    const r = canvas.getBoundingClientRect();
+    const x = ((clientX - r.left) / r.width) * 2 - 1, y = 1 - ((clientY - r.top) / r.height) * 2;
+    const th = Math.tan(rad(cam.fov) / 2), asp = r.width / r.height;
+    return norm([0, 1, 2].map((i) => B.F[i] + x * th * asp * B.R[i] + y * th * B.U[i]));
+  }
+  // Depth (along the view axis) where a brush ray lands: on the cloud if it hits it,
+  // otherwise on the plane through the orbit target facing the camera.
+  function brushDepth(B, rd) {
+    const t = pick(B.pos, rd);
+    return (t > 0 ? t : cam.dist / dot(rd, B.F)) * dot(rd, B.F);
+  }
+  // Dab centre: on that depth plane, pushed 0.3 r into the surface so added clay welds on.
+  // Kept inside the region whose coarse-mip border stays empty (x ±800, y ≤ 775, z ±600 m), so clay
+  // isn't sliced by the box and the network's coarse inputs stay consistent with cloud.py.
+  const SAFE = [[-800, 800], [-25, 775], [-600, 600]];
+  const clampDab = (p, r) => p.map((v, i) => Math.min(SAFE[i][1] - r, Math.max(i === 1 ? SAFE[1][0] : SAFE[i][0] + r, v)));
+  const brushPoint = (B, rd, zf, r) => { const t = zf / dot(rd, B.F) + 0.3 * r; return clampDab(B.pos.map((p, i) => p + rd[i] * t), r); };
+
+  function startStroke(e) {
+    const B = camBasis(), rd = rayAt(e.clientX, e.clientY, B);
+    stroke = { sign: brush.sign * (e.ctrlKey ? -1 : 1), r: brush.r, k: brush.k, zf: brushDepth(B, rd), B, last: null, dabs: [] };
+    undoStack.push(shape.strokes); redoStack = [];
+    shape.strokes = shape.strokes.concat([stroke.dabs]);      // filled as we drag
+    continueStroke(e);
+  }
+  function continueStroke(e) {
+    const S = stroke, c = brushPoint(S.B, rayAt(e.clientX, e.clientY, S.B), S.zf, S.r);
+    cursor = [c[0], c[1], c[2], S.r];
+    const spacing = Math.max(2, 0.3 * S.r);
+    const addDab = (p) => {
+      S.dabs.push([p[0], p[1], p[2], S.r, S.sign, S.k]);
+      const R = S.r + S.k + reachExtra();
+      requestBoxBake([p[0] - R, p[1] - R, p[2] - R, p[0] + R, p[1] + R, p[2] + R]);
+    };
+    if (!S.last) { addDab(c); S.last = c; }
+    else {
+      const d = Math.hypot(c[0] - S.last[0], c[1] - S.last[1], c[2] - S.last[2]), n = Math.floor(d / spacing);
+      for (let i = 1; i <= n; i++) addDab(S.last.map((v, a) => v + (c[a] - v) * (i * spacing / d)));
+      if (n) S.last = S.last.map((v, a) => v + (c[a] - v) * (n * spacing / d));
+    }
+    markEdited(); updateStrokeNote(); reset();
+  }
+  function endStroke() {
+    if (stroke && !stroke.dabs.length) shape.strokes = undoStack.pop();
+    stroke = null; updateStrokeNote();
+  }
+  function hoverCursor(e) {
+    if (tool !== "sculpt" || stroke) return;
+    const B = camBasis(), rd = rayAt(e.clientX, e.clientY, B);
+    const c = brushPoint(B, rd, brushDepth(B, rd), brush.r);
+    cursor = [c[0], c[1], c[2], brush.r]; reset();
+  }
+
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointerdown", (e) => {
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic or already-released pointer */ }
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    canvas.classList.add("dragging");
+    if (pointers.size === 2) {                 // second finger: pinch zoom, and abandon a stroke in progress
+      if (stroke) endStroke();
+      const [a, b] = [...pointers.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); dragMode = "pinch"; return;
+    }
+    if (e.altKey) dragMode = "lobe";
+    else if (tool === "sculpt") dragMode = e.button === 0 && !e.shiftKey ? "brush" : (e.button === 1 || e.shiftKey) ? "pan" : "orbit";
+    else dragMode = (e.button === 2 || e.button === 1 || e.shiftKey) ? "pan" : "orbit";
+    if (dragMode === "brush") startStroke(e);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) { hoverCursor(e); return; }
+    const [px, py] = pointers.get(e.pointerId); const dx = e.clientX - px, dy = e.clientY - py;
+    pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch > 0) cam.dist = Math.min(6000, Math.max(250, cam.dist * pinch / d)); pinch = d; reset(); return;
+    }
+    if (dragMode === "brush") { if (stroke) continueStroke(e); return; }
+    const B = camBasis(), k = cam.dist * 0.0012;
+    if (dragMode === "lobe") {
+      const w = [0, 1, 2].map((i) => (dx * B.R[i] - dy * B.U[i]) * k);   // world-space move
+      const l = lobe(), kk = warpK(l[1]);
+      l[1] = Math.min(750, Math.max(-50, l[1] + w[1]));
+      l[0] = Math.min(800, Math.max(-800, l[0] + (w[0] - shape.shear[0] * w[1]) / kk));
+      l[2] = Math.min(600, Math.max(-600, l[2] + (w[2] - shape.shear[1] * w[1]) / kk));
+      markEdited(); refreshAll(); requestBake();
+      return;
+    }
+    if (dragMode === "pan") {
+      for (let i = 0; i < 3; i++) cam.target[i] += (-dx * B.R[i] + dy * B.U[i]) * k;
+    } else if (dragMode === "orbit") {
+      cam.az -= dx * 0.3; cam.elev = Math.min(85, Math.max(-75, cam.elev + dy * 0.3));
+    }
+    reset();
+  });
+  const up = (e) => {
+    pointers.delete(e.pointerId);
+    if (dragMode === "brush" && stroke) endStroke();
+    if (!pointers.size) { canvas.classList.remove("dragging"); dragMode = "orbit"; }
+    pinch = 0;
+  };
+  canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("pointerleave", () => { if (!stroke && cursor) { cursor = null; reset(); } });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (e.altKey && tool === "sculpt") { setBrushSize(brush.r * Math.exp(-e.deltaY * 0.001)); return; }   // Alt-scroll: brush size
+    if (e.altKey) {                         // Orbit tool: Alt-scroll resizes the selected lobe
+      const l = lobe(); l[3] = Math.min(450, Math.max(30, l[3] * Math.exp(-e.deltaY * 0.001)));
+      markEdited(); refreshAll(); requestBake(); return;
+    }
+    cam.dist = Math.min(6000, Math.max(250, cam.dist * Math.exp(e.deltaY * 0.001))); reset();
+  }, { passive: false });
+  const keys = new Set();
+  const typing = (el) => ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName);
+  window.addEventListener("keydown", (e) => {
+    if (typing(e.target)) return;
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); return; }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (k === "b") { setTool("sculpt"); return; }
+      if (k === "v") { setTool("orbit"); return; }
+      if (k === "x") { setSign(-brush.sign); return; }
+      if (k === "[") { setBrushSize(brush.r / 1.15); return; }
+      if (k === "]") { setBrushSize(brush.r * 1.15); return; }
+    }
+    if (e.key === "Alt") e.preventDefault();
+    keys.add(k);
+    if (k === "control") reset();            // cursor colour flips while Ctrl inverts the brush
+  });
+  window.addEventListener("keyup", (e) => { const k = e.key.toLowerCase(); keys.delete(k); if (k === "control") reset(); });
+  window.addEventListener("blur", () => keys.clear());
+  function fly(dt) {
+    if (!keys.size) return;
+    const B = camBasis(); const fwd = norm([B.F[0], 0, B.F[2]]); const v = cam.dist * 0.6 * dt; let moved = false;
+    const add = (d, s) => { for (let i = 0; i < 3; i++) cam.target[i] += d[i] * s; moved = true; };
+    if (keys.has("w")) add(fwd, v); if (keys.has("s")) add(fwd, -v);
+    if (keys.has("d")) add(B.R, v); if (keys.has("a")) add(B.R, -v);
+    if (keys.has("e")) add([0, 1, 0], v); if (keys.has("q")) add([0, 1, 0], -v);
+    if (moved) reset();
+  }
+
+  // ------------------------------------------------------------------ start
+  overlayText.textContent = "Baking the cloud…";
+  await new Promise((r) => setTimeout(r, 30));
+  new ResizeObserver(() => makeTargets()).observe(canvas);
+  makeTargets(); syncLabels();
+  loadPreset(cfg.shapes[0].name);
+  setTool("sculpt");
+  overlay.hidden = true;
+  let last = performance.now(), fpsT = 0, fpsN = 0, fps = 0;
+
+  function draw(now) { drawOnce(now); requestAnimationFrame(draw); }
+  function drawOnce(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    fly(dt);
+    const sun = dirFrom(+ui.sunEl.value, +ui.sunAz.value);
+    const B = camBasis();
+    const useMrp = method === "mrpnn" && mode === 0 && MRP.ok;
+    if (useMrp) mrpPrepare(sun);
+    if (useMrp && nAcc < maxAcc()) {
+      const src = acc[frame & 1], dst = acc[(frame + 1) & 1];
+      mrpDraw(B, sun, dst, src);
+      frame++; nAcc++; fpsN++;
+    } else if (nAcc < maxAcc()) {
+      const src = acc[frame & 1], dst = acc[(frame + 1) & 1];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, rw, rh);
+      gl.useProgram(PM.p);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, volTex); gl.uniform1i(PM.u.uVol, 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src.tex); gl.uniform1i(PM.u.uPrev, 1);
+      gl.uniform3fv(PM.u.uCamPos, B.pos); gl.uniform3fv(PM.u.uCamF, B.F); gl.uniform3fv(PM.u.uCamR, B.R); gl.uniform3fv(PM.u.uCamU, B.U);
+      gl.uniform3fv(PM.u.uSun, sun);
+      const tanHalf = Math.tan(rad(cam.fov) / 2);
+      gl.uniform1f(PM.u.uTanHalf, tanHalf); gl.uniform1f(PM.u.uAspect, rw / rh);
+      gl.uniform1f(PM.u.uPixAng, 2 * tanHalf / rh);
+      gl.uniform1f(PM.u.uFrame, frame % 4096); gl.uniform1f(PM.u.uBlend, 1 / (nAcc + 1));
+      gl.uniform1f(PM.u.uStep, +ui.step.value); gl.uniform1f(PM.u.uExposure, +ui.expo.value);
+      gl.uniform1f(PM.u.uDirect, floatTargets ? 0 : 1);
+      gl.uniform1f(PM.u.V0, RES[curRes].voxel); gl.uniform1i(PM.u.NLEVELS, RES[curRes].levels);
+      const edOpen = !$("editor").classList.contains("min");
+      if (tool === "sculpt" && cursor && edOpen) {
+        const sgn = stroke ? stroke.sign : brush.sign * (keys.has("control") ? -1 : 1);
+        gl.uniform4fv(PM.u.uSel, cursor); gl.uniform3fv(PM.u.uSelCol, sgn > 0 ? [1.0, 0.81, 0.35] : [1.0, 0.45, 0.38]);
+      } else {
+        const showSel = tool === "orbit" && $("showOutline").checked && edOpen;
+        gl.uniform4fv(PM.u.uSel, showSel ? lobeWorld(lobe()) : [0, 0, 0, 0]); gl.uniform3fv(PM.u.uSelCol, [1.0, 0.81, 0.35]);
+      }
+      gl.uniform2f(PM.u.uRes, rw, rh); gl.uniform1i(PM.u.uMode, mode); gl.uniform1i(PM.u.uInput, +$("inputSel").value);
+      gl.uniform1i(PM.u.uSkyOn, $("skyOn").checked ? 1 : 0); gl.uniform1i(PM.u.uRaw, rawSun ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      frame++; nAcc++;
+      fpsN++;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(PS.p);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, acc[frame & 1].tex); gl.uniform1i(PS.u.uAcc, 1);
+    gl.uniform2f(PS.u.uView, canvas.width, canvas.height); gl.uniform1f(PS.u.uExposure, +ui.expo.value);
+    gl.uniform1i(PS.u.uTone, floatTargets && mode <= 1 && !rawSun ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    fpsT += dt; if (fpsT > 0.5) { fps = fpsN / fpsT; fpsT = 0; fpsN = 0; }
+    $("stSamples").textContent = nAcc >= maxAcc() ? `converged ${maxAcc()} spp` : `sample ${nAcc}/${maxAcc()}`;
+    $("stRes").textContent = `${rw}×${rh}`;
+    $("stFps").textContent = nAcc >= maxAcc() ? "idle" : `${fps.toFixed(0)} fps`;
+    const camBack = norm([-B.F[0], 0, -B.F[2]]), sunH = norm([sun[0], 0, sun[2]]);
+    $("sunRel").textContent = Math.round(Math.acos(Math.max(-1, Math.min(1, camBack[0] * sunH[0] + camBack[2] * sunH[2]))) * 180 / Math.PI) + "°";
+  }
+  // movie rendering: draw samples without waiting for animation frames (which stop while the page is hidden)
+  window.cloudViewer.pump = (n) => { for (let i = 0; i < n; i++) drawOnce(performance.now()); gl.finish(); };
+  window.cloudViewer.bake = () => bake();
+  requestAnimationFrame(draw);
+})();
+</script>

@@ -1,0 +1,9 @@
+# Python 3.10+ and an NVIDIA GPU with a CUDA toolkit that numba can find.
+numpy>=1.26
+numba>=0.60
+torch>=2.2          # install the CUDA build from https://pytorch.org for your CUDA version
+matplotlib>=3.8
+Pillow>=10.0
+
+# OpenVDB conversion (vdb_convert.py, vdb_batch.py, vdb_info.py) and movie encoding (movie/encode.py) run in
+# Blender's bundled Python (Blender 4.x), which provides the openvdb and bpy modules. They are not pip installs.
